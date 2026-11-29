@@ -3,7 +3,7 @@ from datetime import datetime
 import re
 
 import config
-from src import engine, knowledge, nlu, pareto, pc_help
+from src import carts, engine, knowledge, nlu, pareto, pc_help
 from src.online_quotes import online_quotes
 from src.preferences import UserPrefs
 from src.profiles import PROFILES
@@ -132,6 +132,8 @@ HELP = ("Posso montar um PC de mesa, comparar configurações, buscar peças e a
         "montagem. Experimente: “Monte um PC para jogar até R$ 6.000” ou "
         "“Liste GPUs até R$ 2.000”.")
 
+CART_PROMPT = "Compare montagens para o meu carrinho"
+
 
 class Agent:
     def __init__(self, catalog: engine.Catalog, method="genetic"):
@@ -146,8 +148,8 @@ class Agent:
         self.topic = None
         self.history = []
 
-    def chat(self, user_text):
-        answer = self._chat(user_text)
+    def chat(self, user_text, cart=None):
+        answer = self._chat(user_text, cart)
         history = getattr(self, "history", [])
         self.history = (history + [{"role": "user", "content": user_text},
                                    {"role": "assistant", "content": answer}])[-8:]
@@ -158,10 +160,17 @@ class Agent:
                 or reference
                 or "Posso investigar isso com você. Qual peça, modelo ou etapa da montagem você quer entender?")
 
-    def _chat(self, user_text):
+    def _chat(self, user_text, cart):
         self.tool_log.clear()
         self.last_audit.clear()
         text = knowledge.clean(user_text).strip()
+        if re.search(r"\bcarrinho\b", text) and not nlu.out_of_scope(text):
+            if cart is None:
+                return "Selecione um carrinho no chat. Se ainda não criou um, abra Carrinhos na barra lateral."
+            if re.search(r"\b(?:falta\w*|quais pecas|compativ\w*|incompativ\w*|serve|subtotal|quanto)\b", text):
+                return self._cart_status(cart)
+            if re.search(r"\b(?:mont\w*|compar\w*|complet\w*|opcoes|sug\w*)\b", text):
+                return self._compare_cart(cart, nlu.amounts(text))
         if re.search(r"\b(?:precos? (?:atuais|atualizado[s]?|de hoje|agora)|cotacao)\b", text):
             if not self.last_build:
                 return "Para consultar os preços dos anúncios, primeiro vamos escolher uma montagem. Qual é seu orçamento e uso principal?"
@@ -214,6 +223,9 @@ class Agent:
         elif re.search(r"\b(?:list\w*|busqu\w*|procur\w*)\b", text):
             intent = "buscar"
         elif feedback and not values:
+            if cart is not None:
+                return ("Para mudar uma peça fixada, abra Carrinhos. Você pode comparar de novo "
+                        "depois de salvar a mudança.")
             return self.execute("dar_feedback", tipo=feedback[0])
         elif self.pending and (values or profiles or cats) and not re.search(r"\bmont\w*\b", text):
             intent = self.pending
@@ -224,6 +236,8 @@ class Agent:
 
         if intent in {"ajuda", "indefinido", "ajustar", "outro"}:
             return self._explain(user_text, learned)
+        if cart is not None and intent in {"montar", "comparar"}:
+            return self._compare_cart(cart, values)
         self.pending = intent
         if intent in {"montar", "buscar"}:
             if len(values) > 1:
@@ -259,6 +273,42 @@ class Agent:
             return self.execute("comparar_opcoes", perfil=self.profile)
         return self.execute("montar_pc", orcamento_brl=self.budget,
                             perfil=self.profile, evitar_risco=self.cautious)
+
+    def _cart_status(self, cart):
+        names = [next((part["name"] for part in cart["options"][category]
+                       if part["id"] == part_id), part_id)
+                 for category, part_id in cart["selected"].items()]
+        missing = [config.CATEGORY_LABELS[category] for category in engine.ORDER
+                   if category not in cart["selected"]]
+        lines = [
+            f"Peças fixadas: {', '.join(names) or 'nenhuma'}.",
+            f"Faltam: {', '.join(missing)}." if missing else "Todas as categorias estão preenchidas.",
+            f"Subtotal no catálogo: {brl(cart['subtotal'])}.",
+        ]
+        if cart["selected"] and not cart["errors"]:
+            lines.append("As verificações disponíveis não apontaram conflitos nas peças fixadas.")
+        return "\n\n".join([*lines, *cart["errors"], *cart["pending"]])
+
+    def _compare_cart(self, cart, values):
+        if len(values) > 1:
+            return "Qual dos valores devo usar como limite em reais?"
+        if values and not 0 < values[0] <= 1_000_000:
+            return "Informe um limite em reais maior que zero e de até um milhão."
+        self.pending = None
+        budget = min(cart["budget"], values[0]) if values else cart["budget"]
+        options, limited, error = carts.compare_builds(self.tools.catalog, cart, budget)
+        if error:
+            return error
+        self.tool_log.append(("comparar_carrinho", {}, {
+            "cart": {key: cart[key] for key in ("id", "name", "budget", "profile", "selected")},
+            "opcoes": {key: result_to_dict(result) for key, result in options.items()},
+        }))
+        profile = PROFILES[cart["profile"]]["label"]
+        summary = (f"Montagens para **{profile}** até **{brl(budget)}**, "
+                   f"preservando as {len(cart['selected'])} peça(s) fixada(s).")
+        if limited:
+            summary += " A busca atingiu o limite de combinações. Estas são as melhores opções encontradas."
+        return summary
 
     def execute(self, name, **args):
         out = self.tools.run(name, args)
