@@ -27,6 +27,16 @@ def add_part(cart_id, part):
                           {category: {part_id: part}}, ValueError)
 
 
+def get_cart(catalog, cart_id):
+    with closing(connection()) as con:
+        return carts.read_cart(con, cart_id, carts.available_parts(catalog))
+
+
+def save_build(catalog, cart, option):
+    with closing(connection()) as con:
+        carts.save_build(con, catalog, cart, option)
+
+
 def render_carts(catalog):
     with st.form("new_cart"):
         name = st.text_input("Nome do carrinho", max_chars=80)
@@ -44,12 +54,8 @@ def render_carts(catalog):
         return
     cart_id = st.selectbox("Carrinho", list(entries),
                            format_func=lambda k: f"{entries[k]['name']} · #{k}")
-    active = entries[cart_id]
-    available = {cat: {p["id"]: p for p in parts} for cat, parts in catalog.parts.items()}
-    with closing(connection()) as con:
-        items = con.execute("SELECT category, part_id FROM build_cart_item WHERE cart_id = ?",
-                            (cart_id,)).fetchall()
-    active.update(carts.describe(active["budget"], items, available))
+    active = get_cart(catalog, cart_id)
+    available = carts.available_parts(catalog)
     st.caption(f"Subtotal {agent.brl(active['subtotal'])} · Restante {agent.brl(active['remaining'])}")
     for warning in active["errors"]:
         st.error(warning)

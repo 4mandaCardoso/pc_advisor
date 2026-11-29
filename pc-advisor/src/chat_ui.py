@@ -7,11 +7,18 @@ import config
 from src import advisor_feedback, cart_ui, pc_help
 from src import agent as agent_mod
 from src.online_quotes import online_quotes
+from src.profiles import PROFILES
 
 STARTERS = {
     "Montar para jogos": "Monte um PC para jogar até R$ 6.000",
     "Comparar montagens": "Compare opções para edição de vídeo",
     "Como montar um PC": "Como montar um PC?",
+}
+
+OPTION_LABELS = {
+    "economica": "Econômica",
+    "equilibrada": "Equilibrada",
+    "maxima": "Maior desempenho",
 }
 
 STYLE = """
@@ -62,7 +69,7 @@ def _diagram():
              caption="Diagrama ilustrativo. O gabinete e a posição das peças podem variar.")
 
 
-def _build_card(result, key):
+def _build_card(result, key, allow_add_part=True):
     left, right = st.columns(2)
     left.metric("Custo total", agent_mod.brl(result["custo_total_brl"]))
     right.metric("Nota no catálogo", f'{result["nota_do_perfil_0_100"]:g} / 100')
@@ -77,6 +84,16 @@ def _build_card(result, key):
             }
             for part in result["pecas"]
         ], hide_index=True)
+    if allow_add_part:
+        _add_part(result, key)
+    low, high = result["nota_faixa_provavel"]
+    st.caption(f"Faixa estimada da nota de {low:g} a {high:g}.")
+    for warning in result["avisos"]:
+        st.warning(warning)
+    _quotes(result, key)
+
+
+def _add_part(result, key):
     entries = cart_ui.list_carts()
     if entries:
         with st.expander("Adicionar peça ao carrinho"):
@@ -92,10 +109,9 @@ def _build_card(result, key):
                 st.success("Peça fixada. Abra Carrinhos para ver os avisos e completar a montagem.")
     else:
         st.caption("Crie um carrinho na barra lateral para fixar peças desta recomendação.")
-    low, high = result["nota_faixa_provavel"]
-    st.caption(f"Faixa estimada da nota de {low:g} a {high:g}.")
-    for warning in result["avisos"]:
-        st.warning(warning)
+
+
+def _quotes(result, key):
     if st.button("Consultar preços agora", key=f"quote_{key}"):
         with st.spinner("Consultando o Mercado Livre..."):
             st.session_state[f"quotes_{key}"] = online_quotes(result["pecas"])
@@ -116,7 +132,29 @@ def _build_card(result, key):
                             st.link_button("Ver anúncio", quote["Anúncio"])
 
 
-def _reply(turn, index):
+def _cart_options(catalog, turn, result, index):
+    cart = result["cart"]
+    st.text(f"Carrinho {cart['name']} · #{cart['id']}")
+    st.markdown(turn["text"])
+    options = result["opcoes"]
+    if turn.get("saved_option"):
+        st.success(f"{OPTION_LABELS[turn['saved_option']]} salva no carrinho #{cart['id']}.")
+    tabs = st.tabs([OPTION_LABELS[key] for key in options])
+    for tab, (key, option) in zip(tabs, options.items()):
+        with tab:
+            _build_card(option, f"{index}_{key}", allow_add_part=False)
+            if st.button("Salvar esta montagem", key=f"save_build_{index}_{key}",
+                         disabled=bool(turn.get("saved_option"))):
+                try:
+                    cart_ui.save_build(catalog, cart, option)
+                except ValueError as exc:
+                    st.error(str(exc))
+                else:
+                    turn["saved_option"] = key
+                    st.rerun()
+
+
+def _reply(catalog, turn, index):
     with _bubble("assistant"):
         if len(turn["actions"]) == 1:
             name, result = turn["actions"][0]
@@ -125,13 +163,14 @@ def _reply(turn, index):
                 _build_card(result, index)
                 return
             if name == "comparar_opcoes" and result.get("opcoes"):
-                labels = {"economica": "Econômica", "equilibrada": "Equilibrada",
-                          "maxima": "Maior desempenho"}
                 st.markdown("**Configurações para comparar**")
-                tabs = st.tabs([labels.get(key, key) for key in result["opcoes"]])
+                tabs = st.tabs([OPTION_LABELS.get(key, key) for key in result["opcoes"]])
                 for tab, (key, option) in zip(tabs, result["opcoes"].items()):
                     with tab:
                         _build_card(option, f"{index}_{key}")
+                return
+            if name == "comparar_carrinho":
+                _cart_options(catalog, turn, result, index)
                 return
         if turn["text"].startswith(pc_help.ASSEMBLY):
             _diagram()
@@ -146,6 +185,15 @@ def render_chat(catalog):
         st.session_state.advisor_turns = []
     agent = st.session_state.advisor_agent
     turns = st.session_state.advisor_turns
+    entries = cart_ui.list_carts()
+    cart_ids = [None, *entries]
+    previous = st.session_state.get("advisor_active_cart")
+    active_id = st.sidebar.selectbox(
+        "Carrinho ativo", cart_ids, index=cart_ids.index(previous) if previous in cart_ids else 0,
+        key="advisor_cart_selector",
+        format_func=lambda key: f"{entries[key]['name']} · #{key}" if key else "Sem carrinho",
+    )
+    st.session_state.advisor_active_cart = active_id
 
     if st.sidebar.button("Nova conversa", key="advisor_reset", use_container_width=True):
         st.session_state.advisor_agent = agent_mod.Agent(catalog)
@@ -169,11 +217,17 @@ def render_chat(catalog):
             for col, (label, prompt) in zip(st.columns(3), STARTERS.items()):
                 if col.button(label, use_container_width=True):
                     starter = prompt
+    if active_id is not None:
+        active = entries[active_id]
+        st.caption(f"Orçamento do carrinho {agent_mod.brl(active['budget'])} · "
+                   f"{PROFILES[active['profile']]['label']}")
+        if st.button("Comparar montagens do carrinho", key="compare_active_cart"):
+            starter = agent_mod.CART_PROMPT
 
     for index, turn in enumerate(turns):
         with _bubble("user"):
             st.text(turn["prompt"])
-        _reply(turn, index)
+        _reply(catalog, turn, index)
         _feedback(turn, index)
 
     prompt = st.chat_input("Qual PC você quer montar?", max_chars=2000) or starter
@@ -186,7 +240,8 @@ def render_chat(catalog):
     with _bubble("assistant"):
         with st.spinner("Analisando seu pedido..."):
             try:
-                answer = agent.chat(prompt)
+                cart = cart_ui.get_cart(catalog, active_id) if active_id is not None else None
+                answer = agent.chat(prompt, cart=cart)
                 actions = [(name, result) for name, _, result in agent.tool_log]
             except Exception:
                 logging.exception("Erro no agente local")

@@ -7,6 +7,8 @@ não existe outra mais barata E melhor ao mesmo tempo. Dela escolhemos 3 opçõe
   - máxima      : a de maior nota do catálogo.
 Cada ponto da fronteira é obtido resolvendo o problema de montagem para vários orçamentos.
 """
+import time
+
 import numpy as np
 
 from src import engine
@@ -46,3 +48,37 @@ def pick_options(front, fractions=(0.20, 0.50)):
         return [r for r in front if r.cost <= budget + 1e-9][-1]   # front é crescente em custo
 
     return {"economica": at(fractions[0]), "equilibrada": at(fractions[1]), "maxima": front[-1]}
+
+
+def options_with_budget(problem):
+    """Seleciona opções distintas da fronteira encontrada com busca por poda."""
+    start = time.perf_counter()
+    by_cost = {}
+    limited = False
+    try:
+        for build in engine.enumerate_builds(problem):
+            cost = round(problem.cost(build), 2)
+            score = problem.score(build)
+            if cost not in by_cost or score > by_cost[cost][0]:
+                by_cost[cost] = score, build
+    except engine.SearchLimit:
+        limited = True
+
+    front, best = [], -np.inf
+    for cost, (score, build) in sorted(by_cost.items()):
+        if score > best + 1e-9:
+            front.append((cost, build))
+            best = score
+    if not front:
+        return {}, limited
+
+    choices = {"economica": front[0][1]}
+    if len(front) >= 3:
+        midpoint = (front[0][0] + front[-1][0]) / 2
+        choices["equilibrada"] = min(front[1:-1], key=lambda point: abs(point[0] - midpoint))[1]
+    if len(front) >= 2:
+        choices["maxima"] = front[-1][1]
+
+    elapsed = time.perf_counter() - start
+    return {name: engine.describe_build(problem, build, "brute_force", elapsed)
+            for name, build in choices.items()}, limited

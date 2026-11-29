@@ -236,7 +236,7 @@ def enumerate_builds(problem, max_nodes=3_000_000):
             if nodes > max_nodes:
                 raise SearchLimit()
             c = cost + p["price_brl"]
-            if c + suffix[i + 1] > problem.budget:
+            if c + suffix[i + 1] > problem.budget + 1e-9:
                 continue
             build[cat] = p
             if not conflicts(build, cat):
@@ -492,9 +492,14 @@ def solve(catalog, budget, profile_name="gaming", method="genetic", weights=None
     if build is None or not problem.feasible(build):
         return Result(False, "Não consegui montar uma configuração válida neste orçamento.",
                       method=method, seconds=secs, budget=budget, profile=profile_name)
+    return describe_build(problem, build, method, secs)
+
+
+def describe_build(problem, build, method, secs):
+    catalog, weights = problem.catalog, problem.weights
     sc, comp, bal = score_build(build, catalog, problem.profile, weights)
     by_profile = {n: round(score_build(build, catalog, PROFILES[n])[0], 1) for n in PROFILES}
     rng_ = score_interval(build, catalog, problem.profile, weights)
-    return Result(True, "ok", method, secs, build, problem.cost(build), float(budget),
-                  profile_name, sc, problem.objective(build), comp, bal, by_profile,
+    return Result(True, "ok", method, secs, build, problem.cost(build), problem.budget,
+                  problem.profile_name, sc, problem.objective(build), comp, bal, by_profile,
                   _price_warnings(build), score_range=rng_)
