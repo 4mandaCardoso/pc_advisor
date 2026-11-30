@@ -118,18 +118,21 @@ def _quotes(result, key):
     quotes_payload = st.session_state.get(f"quotes_{key}")
     if quotes_payload:
         quotes, message = quotes_payload
+        if not quotes:
+            st.warning(message)
+            return
         st.caption(message)
-        if quotes:
-            for start in range(0, len(quotes), 3):
-                for column, quote in zip(st.columns(3), quotes[start:start + 3]):
-                    with column:
-                        with st.container(border=True):
-                            if quote["Imagem"]:
-                                st.image(quote["Imagem"], caption="Foto do anúncio")
-                            st.text(quote["Peça"])
-                            st.markdown(f'**{agent_mod.brl(quote["Valor"])}**')
-                            st.caption(f'{quote["Fonte"]} · {quote["Consulta"]}')
-                            st.link_button("Ver anúncio", quote["Anúncio"])
+        for start in range(0, len(quotes), 3):
+            for column, quote in zip(st.columns(3), quotes[start:start + 3]):
+                with column, st.container(border=True):
+                    if quote["Imagem"]:
+                        st.image(quote["Imagem"], caption="Foto do anúncio")
+                    else:
+                        st.caption("Foto indisponível")
+                    st.text(quote["Peça"])
+                    st.markdown(f'**{agent_mod.brl(quote["Valor"])}**')
+                    st.caption(f'{quote["Fonte"]} · {quote["Consulta"]}')
+                    st.link_button("Ver anúncio", quote["Anúncio"])
 
 
 def _cart_options(catalog, turn, result, index):

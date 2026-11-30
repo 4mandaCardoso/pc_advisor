@@ -131,8 +131,9 @@ Abra **Agente** pelo Streamlit. Experimente “Bom dia”, “O que é RAM?”, 
 Para consultar preços atuais no Mercado Livre:
 
 1. Obtenha um token válido pela autenticação da plataforma. Coloque `ML_ACCESS_TOKEN=seu_token` no seu `.env` ou defina `$env:ML_ACCESS_TOKEN = 'seu_token'` no terminal antes de iniciar o Streamlit.
-2. Copie `data/anuncios.exemplo.csv` para `data/anuncios.csv`. Mantenha o cabeçalho `part_id,item_id`. Para cada peça que quiser cotar, associe seu ID em `data/catalog.csv` ao ID oficial de um anúncio brasileiro válido do mesmo modelo, no formato MLB seguido de números.
-3. Após recomendar um PC, clique em **Consultar preços agora** ou escreva **preços atuais**. O agente mostra os valores retornados, o horário e a origem. O total da montagem continua usando os preços do catálogo. Confira o frete e o anúncio antes de comparar.
+2. Copie `data/anuncios.exemplo.csv` para `data/anuncios.csv`. Mantenha o cabeçalho `part_id,item_id`. Para cada peça que quiser cotar, associe seu ID em `data/catalog.csv` ao ID de um anúncio brasileiro ativo do mesmo modelo. Use, por exemplo, `gpu_rx7600` para a Radeon RX 7600 8 GB. O ID do anúncio é aceito com ou sem hífen depois de MLB.
+3. No Streamlit, clique em **Consultar preços agora** no cartão da montagem. O cartão da cotação mostra preço sem frete, horário, foto quando disponível e link do anúncio. O total da montagem continua usando os preços do catálogo.
+4. Se aparecer um aviso de token rejeitado, atualize `ML_ACCESS_TOKEN` e reinicie o Streamlit. Se faltar vínculo, confira se a montagem contém a peça cadastrada e se o anúncio está ativo.
 
 A consulta depende de rede e de um token aceito pela API. As funções de conversa e montagem usam os dados locais. [Documentação de preços do Mercado Livre](https://developers.mercadolivre.com.br/pt_br/api-de-precos)
 
