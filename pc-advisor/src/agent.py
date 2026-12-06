@@ -3,7 +3,7 @@ from datetime import datetime
 import re
 
 import config
-from src import carts, engine, knowledge, nlu, pareto, pc_help
+from src import carts, diagnostics, engine, knowledge, nlu, pareto, pc_help
 from src.online_quotes import online_quotes
 from src.preferences import UserPrefs
 from src.profiles import PROFILES
@@ -146,6 +146,7 @@ class Agent:
         self.cautious = False
         self.last_build = None
         self.topic = None
+        self.diagnosis = None
         self.history = []
 
     def chat(self, user_text, cart=None):
@@ -189,6 +190,10 @@ class Agent:
         learned, corrected = knowledge.retrieve(user_text)
         if corrected:
             return learned
+        self.diagnosis, diagnosis_reply = diagnostics.respond(text, getattr(self, "diagnosis", None))
+        if diagnosis_reply:
+            self.pending = None
+            return diagnosis_reply
         if re.search(r"\bmanual\b", text) and re.search(r"\b(?:qual|onde|acho|encontro|baixar|link)\b", text):
             reference = knowledge.DOCUMENTS[2][1]
             if self.last_build:
